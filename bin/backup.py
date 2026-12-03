@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import gzip, json, os, shutil, sys, datetime, subprocess, re, time, threading, fcntl, hashlib, tarfile
+import gzip, json, os, shutil, sys, datetime, subprocess, re, time, threading, fcntl, hashlib, tarfile, signal
 import lic
 
 VAR = "/var/packages/VmwareBackup/var"
@@ -8,6 +8,10 @@ TASKS = os.path.join(VAR, "tasks.json")
 LOG = os.path.join(VAR, "backup.log")
 STATUS = os.path.join(VAR, "status.json")
 _log_path = LOG
+_job_id = ""
+_pause_note = "На паузе"
+_paused_total = 0.0
+_control_off = False
 _BOOK_SECRET = b"ip-ermakov.vmware-task-book.v1"
 _SECRET = ("user", "pass")
 _prepared = False
@@ -24,7 +28,11 @@ def task_log_path(task_id):
 
 
 def use_log(task_id):
-    global _log_path
+    global _log_path, _job_id, _paused_total, _pause_note, _control_off
+    _job_id = str(task_id or "")
+    _paused_total = 0.0
+    _pause_note = "На паузе"
+    _control_off = False
     _log_path = task_log_path(task_id)
 
 
@@ -140,6 +148,8 @@ def notify(text):
 
 def set_status(**kw):
     task_id = str(kw.get("task_id") or "")
+    if kw.get("phase") != "pause" and task_id and control_get(task_id) == "pause":
+        return
     data = {
         "running": bool(kw.get("running")),
         "task_id": task_id,
@@ -159,6 +169,135 @@ def set_status(**kw):
         os.replace(tmp, path)
     except Exception:
         pass
+
+
+class JobStopped(Exception):
+    pass
+
+
+def control_path(task_id):
+    return os.path.join(VAR, "run", _safe_id(task_id) + ".ctrl")
+
+
+def clear_control(task_id):
+    try:
+        os.remove(control_path(task_id))
+    except OSError:
+        pass
+
+
+def ignore_control():
+    global _control_off
+    _control_off = True
+
+
+def control_get(task_id):
+    try:
+        text = open(control_path(task_id), encoding="utf-8").read().strip().lower()
+    except OSError:
+        return ""
+    if text in ("pause", "cancel"):
+        return text
+    return ""
+
+
+def request_control(task_id, action):
+    action = (action or "").strip().lower()
+    os.makedirs(os.path.join(VAR, "run"), exist_ok=True)
+    path = control_path(task_id)
+    if action == "resume":
+        clear_control(task_id)
+        return True
+    if action not in ("pause", "cancel"):
+        return False
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        handle.write(action + "\n")
+    os.replace(tmp, path)
+    return True
+
+
+def signal_tree(proc, sig):
+    if proc is None:
+        return
+    try:
+        if proc.poll() is not None:
+            return
+    except Exception:
+        return
+    try:
+        os.killpg(proc.pid, sig)
+    except OSError:
+        try:
+            os.kill(proc.pid, sig)
+        except OSError:
+            pass
+
+
+def note_pause(task_id):
+    path = os.path.join(VAR, "state", _safe_id(task_id) + ".json")
+    data = {}
+    try:
+        with open(path, encoding="utf-8") as handle:
+            loaded = json.load(handle)
+        if isinstance(loaded, dict):
+            data = loaded
+    except Exception:
+        data = {}
+    set_status(
+        running=True,
+        task_id=task_id,
+        db=data.get("db") or "",
+        percent=int(data.get("percent") or 0),
+        phase="pause",
+        message=_pause_note or "На паузе",
+    )
+
+
+def gate(task_id, proc=None):
+    global _paused_total
+    if _control_off:
+        return 0.0
+    task_id = str(task_id or "")
+    if not task_id:
+        return 0.0
+    if control_get(task_id) not in ("pause", "cancel"):
+        return 0.0
+    held = 0.0
+    stopped = False
+    told = False
+    while True:
+        action = control_get(task_id)
+        if action == "cancel":
+            if stopped:
+                signal_tree(proc, signal.SIGCONT)
+            signal_tree(proc, signal.SIGTERM)
+            time.sleep(0.2)
+            signal_tree(proc, signal.SIGKILL)
+            raise JobStopped("Копирование отменено")
+        if action != "pause":
+            if stopped:
+                signal_tree(proc, signal.SIGCONT)
+                log("Продолжение")
+            return held
+        if not told:
+            told = True
+            log("Пауза")
+            try:
+                note_pause(task_id)
+            except Exception:
+                pass
+        if proc is not None and not stopped:
+            try:
+                alive = proc.poll() is None
+            except Exception:
+                alive = False
+            if alive:
+                signal_tree(proc, signal.SIGSTOP)
+                stopped = True
+        time.sleep(0.5)
+        held += 0.5
+        _paused_total += 0.5
 
 
 def log(msg):
@@ -301,8 +440,9 @@ def remove_tree(path):
 
 
 def _kill(proc):
-    if proc.poll() is not None:
+    if proc is None or proc.poll() is not None:
         return
+    signal_tree(proc, signal.SIGCONT)
     try:
         os.killpg(proc.pid, 15)
     except OSError:
@@ -481,10 +621,15 @@ class _Prog(object):
         self.callback = callback
         self.size = 0
         self.mark = 0
+        self.gate_at = 0.0
 
     def write(self, data):
         self.handle.write(data)
         self.size += len(data)
+        now = time.time()
+        if now - self.gate_at >= 0.4:
+            self.gate_at = now
+            gate(_job_id)
         if self.callback and self.size - self.mark >= 64 * 1048576:
             self.mark = self.size
             self.callback(self.size)
@@ -563,13 +708,25 @@ class Govc(object):
 
         thread = threading.Thread(target=reader, daemon=True)
         thread.start()
+        started = time.time()
+        deadline = started + timeout
         try:
-            rc = proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            _kill(proc)
-            raise RuntimeError("превышено время ожидания, %d с" % timeout)
-        thread.join(2)
-        return rc, "\n".join(chunks)
+            while True:
+                held = gate(_job_id, proc)
+                if held:
+                    deadline += held
+                rc = proc.poll()
+                if rc is not None:
+                    break
+                if time.time() > deadline:
+                    _kill(proc)
+                    raise RuntimeError("превышено время ожидания, %d с" % timeout)
+                time.sleep(1)
+        finally:
+            if proc.poll() is None:
+                _kill(proc)
+            thread.join(2)
+        return proc.returncode if proc.returncode is not None else 1, "\n".join(chunks)
 
     def run_watched(self, argv, timeout, tick=None):
         proc = self._spawn(argv)
@@ -589,6 +746,9 @@ class Govc(object):
         deadline = time.time() + timeout
         try:
             while True:
+                held = gate(_job_id, proc)
+                if held:
+                    deadline += held
                 rc = proc.poll()
                 if tick:
                     try:
@@ -792,6 +952,7 @@ def unpack_archive(path, on_progress=None):
     try:
         with gzip.open(path, "rb") as src, open(raw, "wb") as out:
             while True:
+                gate(_job_id)
                 chunk = src.read(1024 * 1024)
                 if not chunk:
                     break
@@ -863,6 +1024,7 @@ def smart_keep(files):
 
 
 def backup_vm(task):
+    global _pause_note
     host = task.get("host") or ""
     port = str(task.get("port") or "443")
     user = task.get("user") or ""
@@ -900,6 +1062,7 @@ def backup_vm(task):
     try:
         if power != "poweredoff":
             snap = "syno-%s" % datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+            _pause_note = "На паузе. Снимок машины остаётся до продолжения или отмены."
             set_status(running=True, task_id=task_id, db=vm_name, percent=8, phase="snap",
                        message="Снимок «%s». Машина продолжает работать." % vm_name)
             log("Снимок %s машины «%s», без памяти" % (snap, vm_name))
@@ -918,7 +1081,7 @@ def backup_vm(task):
             log("Машина «%s» выключена, снимок не требуется" % vm_name)
 
         def tick_export():
-            elapsed = int(time.time() - begun)
+            elapsed = max(0, int(time.time() - begun - _paused_total))
             size = dir_size(work)
             message = "Выгрузка «%s» идёт %s. Записано %s." % (vm_name, clock_of(elapsed), human_bytes(size))
             set_status(running=True, task_id=task_id, db=vm_name, percent=min(70, 15 + elapsed // 60),
@@ -942,7 +1105,7 @@ def backup_vm(task):
         log("Архивация в %s" % os.path.basename(dest))
 
         def on_archive(size):
-            elapsed = int(time.time() - begun)
+            elapsed = max(0, int(time.time() - begun - _paused_total))
             message = "Архивация «%s» идёт %s. Архив %s." % (vm_name, clock_of(elapsed), human_bytes(size))
             set_status(running=True, task_id=task_id, db=vm_name, percent=min(95, 75 + elapsed // 120),
                        phase="archive", message=message)
@@ -958,6 +1121,9 @@ def backup_vm(task):
         set_status(running=True, task_id=task_id, db=vm_name, percent=98, phase="archive",
                    message="Копия сохранена: %s" % dest)
     finally:
+        ignore_control()
+        _pause_note = "На паузе"
+        clear_control(task_id)
         if snap:
             log("Удаление снимка %s" % snap)
             set_status(running=True, task_id=task_id, db=vm_name, percent=96, phase="snap",
@@ -1024,7 +1190,7 @@ def restore_job(job):
         args.append(unpacked)
 
         def tick():
-            elapsed = int(time.time() - begun)
+            elapsed = max(0, int(time.time() - begun - _paused_total))
             message = "Восстановление идёт %s. Диски записываются в хранилище." % clock_of(elapsed)
             set_status(running=True, task_id=task_id, db=vm_name, percent=min(90, 15 + elapsed // 60),
                        phase="restore", message=message)
@@ -1054,6 +1220,8 @@ def restore_job(job):
                    message="Восстановление завершено: %s" % vm_name)
         update_task_result(task_id, "ok", "Восстановление завершено")
     finally:
+        ignore_control()
+        clear_control(task_id)
         if temporary:
             remove_file(unpacked)
 
@@ -1315,11 +1483,19 @@ def main():
             if not mark_running(task_id):
                 log("Задание уже выполняется, восстановление не запущено")
                 return 1
+            clear_control(task_id)
             try:
                 restore_job(job)
+                return 0
+            except JobStopped:
+                log("Копирование отменено")
+                notify("Восстановление отменено")
+                update_task_result(task_id, "cancel", "Отменено")
+                set_status(running=False, task_id=task_id, db=job.get("vm_name") or "", percent=0, phase="cancel", message="Отменено")
+                return 0
             finally:
+                clear_control(task_id)
                 clear_running(task_id)
-            return 0
         except Exception as exc:
             log("Ошибка восстановления: %s" % exc)
             notify("Ошибка восстановления: %s" % exc)
@@ -1346,19 +1522,29 @@ def main():
             log("Задание «%s» уже выполняется, повторный запуск пропущен" % name)
             continue
         try:
+            clear_control(task.get("id"))
             log("=== %s ===" % name)
             update_task_result(task.get("id"), "run", "Выполняется")
             set_status(running=True, task_id=task.get("id"), db=task.get("vm_name") or "", percent=0,
                        phase="start", message="Запуск «%s»" % name)
             task_rc = 0
+            cancelled = False
             try:
                 if not task.get("vm"):
                     raise RuntimeError("В задании не выбрана виртуальная машина")
                 backup_vm(task)
+            except JobStopped:
+                cancelled = True
             except Exception as exc:
                 task_rc = 1
                 log("Ошибка: %s" % exc)
-            if task_rc:
+            if cancelled:
+                log("Копирование отменено")
+                notify("Задание «%s» отменено" % name)
+                update_task_result(task.get("id"), "cancel", "Отменено")
+                set_status(running=False, task_id=task.get("id"), db=task.get("vm_name") or "", percent=0,
+                           phase="cancel", message="Отменено")
+            elif task_rc:
                 rc = 1
                 log("Готово с ошибками")
                 notify("Задание «%s»: готово с ошибками" % name)
@@ -1376,6 +1562,7 @@ def main():
             except Exception as exc:
                 log("Не удалось записать файл задания рядом с копиями: %s" % exc)
         finally:
+            clear_control(task.get("id"))
             clear_running(task.get("id"))
     return rc
 
