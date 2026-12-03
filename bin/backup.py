@@ -398,6 +398,13 @@ def human_govc(text, secret=""):
     lines = [line.strip() for line in raw.splitlines() if line.strip() and not line.strip().startswith("{")]
     if not lines:
         return "Нет подключения к vCenter или ESXi."
+    # govc 0.56 печатает полный список команд, если параметры стоят до имени команды.
+    # Список заканчивается строкой vsan.info — это не ошибка хранилища vSAN.
+    tail = [line.strip() for line in raw.splitlines() if line.strip()]
+    if raw.lstrip().startswith("Usage:") or (len(tail) > 8 and tail[-1] == "vsan.info" and "vsan.change" in tail[-4:]):
+        return "Служебная программа vSphere не приняла команду. Обновите пакет Synology VMware Backup."
+    if lines[-1] in ("vsan.info", "vsan.change"):
+        return "Служебная программа vSphere не приняла команду. Обновите пакет Synology VMware Backup."
     return lines[-1][:400]
 
 
@@ -516,10 +523,16 @@ class Govc(object):
         return env
 
     def command(self, argv):
-        cmd = [self.bin, "-k=true", "-persist-session=false", "-u", self.endpoint()]
+        # У govc 0.56 команда обязана идти первой: govc <COMMAND> [OPTIONS].
+        # Флаги до команды печатают справку по всем командам, и в интерфейсе
+        # остаётся последняя строка этого списка — «vsan.info».
+        argv = list(argv or [])
+        if not argv:
+            raise RuntimeError("Пустая команда vSphere")
+        cmd = [self.bin, argv[0], "-k=true", "-persist-session=false", "-u", self.endpoint()]
         if self.vim:
             cmd.extend(["-vim-version", self.vim])
-        cmd.extend(argv)
+        cmd.extend(argv[1:])
         return cmd
 
     def _spawn(self, argv):
@@ -674,14 +687,46 @@ class Govc(object):
             "vms": rows,
         }
 
+    def _datastores(self):
+        paths = []
+        try:
+            paths = self.inventory("s")
+        except Exception:
+            paths = []
+        if not paths:
+            try:
+                rc, out = self.run(["datastore.info", "-json"], timeout=90, quiet=True)
+            except Exception:
+                return []
+            return parse_datastores(out) if rc == 0 else []
+        stores = []
+        for path in paths:
+            name = path.rstrip("/").split("/")[-1] or "datastore"
+            row = {"name": name, "path": path, "free": 0, "capacity": 0}
+            try:
+                rc, out = self.run(["datastore.info", "-json", path], timeout=45, quiet=True)
+            except Exception:
+                rc, out = 1, ""
+            # Свойство info у хранилища vSAN иногда роняет весь запрос govc.
+            # Имя с инвентаря всё равно оставляем, чтобы мастер не останавливался.
+            if rc == 0:
+                parsed = parse_datastores(out)
+                if parsed:
+                    got = parsed[0]
+                    if got.get("name"):
+                        row["name"] = got["name"]
+                    row["free"] = got.get("free") or 0
+                    row["capacity"] = got.get("capacity") or 0
+            stores.append(row)
+        return stores
+
     def list_target(self):
         info = self.connect()
-        rc, out = self.run(["datastore.info", "-json"], timeout=90, quiet=True)
-        stores = parse_datastores(out) if rc == 0 else []
-        if not stores:
-            for path in self.inventory("s"):
-                stores.append({"name": path.rstrip("/").split("/")[-1], "path": path, "free": 0, "capacity": 0})
-        hosts = [{"name": path.rstrip("/").split("/")[-1], "path": path} for path in self.inventory("h")]
+        stores = self._datastores()
+        try:
+            hosts = [{"name": path.rstrip("/").split("/")[-1], "path": path} for path in self.inventory("h")]
+        except Exception:
+            hosts = []
         nets = []
         seen = set()
         for kind in ("n", "g"):
