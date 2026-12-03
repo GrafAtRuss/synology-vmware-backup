@@ -377,6 +377,68 @@ def valid_label(text, limit=200):
     return len(text) <= limit
 
 
+def govc_lines(text):
+    # govc переписывает строку прогресса через \r и вставляет \x1b[K.
+    # В журнал попадает читаемый итог, без служебных символов.
+    text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text or "")
+    plain = []
+    progress = []
+    for piece in text.replace("\r", "\n").split("\n"):
+        piece = piece.strip()
+        if not piece:
+            continue
+        if "Downloading" in piece:
+            progress.append(piece)
+        else:
+            plain.append(piece)
+    if progress:
+        plain.append(progress[-1])
+    return plain
+
+
+def _has_ovf(folder):
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return False
+    for name in names:
+        if name.lower().endswith(".ovf") and os.path.isfile(os.path.join(folder, name)):
+            return True
+    return False
+
+
+def ovf_folder(folder):
+    # govc export.ovf кладёт файлы в DIR/<имя>/, а не прямо в DIR.
+    if _has_ovf(folder):
+        return folder
+    nested = []
+    try:
+        children = os.listdir(folder)
+    except OSError:
+        return folder
+    for name in children:
+        path = os.path.join(folder, name)
+        if os.path.isdir(path) and _has_ovf(path):
+            nested.append(path)
+    if len(nested) == 1:
+        return nested[0]
+    return folder
+
+
+def _list_tree(folder, limit=40):
+    rows = []
+    if not os.path.isdir(folder):
+        return rows
+    for root, _dirs, files in os.walk(folder):
+        rel = os.path.relpath(root, folder)
+        for name in sorted(files):
+            item = name if rel == "." else rel.replace("\\", "/") + "/" + name
+            rows.append(item)
+            if len(rows) >= limit:
+                return rows
+    return rows
+
+
 def safe_vm(name):
     cleaned = re.sub(r"[\x00-\x1f\\/:*?\"<>|]+", "_", str(name or "vm")).strip(" .")
     return cleaned[:80] or "vm"
@@ -698,13 +760,12 @@ class Govc(object):
 
         def reader():
             for line in proc.stdout:
-                line = line.rstrip("\n")
-                if not line:
-                    continue
                 shown = line.replace(self.password, "********") if self.password else line
-                chunks.append(shown)
-                if not quiet:
-                    log(shown[:500])
+                parts = govc_lines(shown)
+                for part in parts:
+                    chunks.append(part)
+                    if not quiet:
+                        log(part[:500])
 
         thread = threading.Thread(target=reader, daemon=True)
         thread.start()
@@ -734,12 +795,11 @@ class Govc(object):
 
         def reader():
             for line in proc.stdout:
-                line = line.rstrip("\n")
-                if not line:
-                    continue
                 shown = line.replace(self.password, "********") if self.password else line
-                chunks.append(shown)
-                log(shown[:500])
+                parts = govc_lines(shown)
+                for part in parts:
+                    chunks.append(part)
+                    log(part[:500])
 
         thread = threading.Thread(target=reader, daemon=True)
         thread.start()
@@ -911,15 +971,20 @@ class Govc(object):
 
 
 def archive_ova(folder, dest, on_progress=None):
+    source = ovf_folder(folder)
     names = []
-    for name in os.listdir(folder):
-        if os.path.isfile(os.path.join(folder, name)):
+    for name in os.listdir(source):
+        if os.path.isfile(os.path.join(source, name)):
             names.append(name)
     ovf = [name for name in names if name.lower().endswith(".ovf")]
     mf = [name for name in names if name.lower().endswith(".mf")]
     rest = sorted(name for name in names if name not in ovf and name not in mf)
     if not ovf:
+        found = _list_tree(folder)
+        log("Описание OVF не найдено. В папке выгрузки: %s" % (", ".join(found) or "пусто"))
         raise RuntimeError("Выгрузка не создала описание OVF")
+    if source != folder:
+        log("Файлы машины взяты из %s" % os.path.basename(source))
     tmp = dest + ".partial"
     try:
         with open(tmp, "wb") as handle:
@@ -928,7 +993,7 @@ def archive_ova(folder, dest, on_progress=None):
                 with tarfile.open(fileobj=packed, mode="w|", format=tarfile.USTAR_FORMAT) as tar:
                     for name in ovf + rest + mf:
                         try:
-                            tar.add(os.path.join(folder, name), arcname=name, recursive=False)
+                            tar.add(os.path.join(source, name), arcname=name, recursive=False)
                         except (ValueError, tarfile.TarError) as exc:
                             raise RuntimeError("Файл «%s» не помещается в архив OVA: %s" % (name, exc))
             prog.flush()
