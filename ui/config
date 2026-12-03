@@ -1,0 +1,23 @@
+{
+    "Main.js": {
+        "SYNO.SDS.VmwareBackup.Instance": {
+            "type": "app",
+            "version": "1.0.0",
+            "title": "Synology VMware Backup & Restore",
+            "desc": "Резервное копирование VMware",
+            "icon": "images/icon_{0}.png",
+            "texts": "texts",
+            "allowMultiInstance": false,
+            "waterfallLoadTexts": true,
+            "appWindow": "SYNO.SDS.VmwareBackup.Main",
+            "depend": []
+        },
+        "SYNO.SDS.VmwareBackup.Main": {
+            "type": "lib",
+            "title": "Synology VMware Backup & Restore",
+            "icon": "images/icon_{0}.png",
+            "texts": "texts",
+            "depend": []
+        }
+    }
+}

@@ -1,0 +1,6 @@
+[app]
+displayname="Synology VMware Backup & Restore"
+description="Резервное копирование VMware"
+
+[locale]
+code="rus"

@@ -1,0 +1,2 @@
+govc 0.56.2 (linux amd64 and arm64) from https://github.com/vmware/govmomi
+License: Apache-2.0. Used to speak the vSphere SOAP API of vCenter and ESXi 6.0 and newer.

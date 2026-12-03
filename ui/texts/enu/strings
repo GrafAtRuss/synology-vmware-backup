@@ -1,0 +1,6 @@
+[app]
+displayname="Synology VMware Backup & Restore"
+description="VMware backup"
+
+[locale]
+code="enu"

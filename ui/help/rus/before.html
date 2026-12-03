@@ -1,0 +1,12 @@
+<!DOCTYPE html><html class="img-no-display"><head><meta charset="UTF-8"><title>Перед началом</title>
+<link href="/webman/help/help.css" rel="stylesheet" type="text/css"></head><body>
+<h1>Перед началом</h1>
+<ul>
+<li>Нужен vCenter или ESXi версии 6.0 и новее. Порт 443 должен быть доступен с NAS.</li>
+<li>На ESXi 6.0 должен быть включён TLS 1.2. ESXi 6.5, 6.7, 7 и 8 и vCenter этих версий подходят сразу.</li>
+<li>Для ESXi обычно пользователь <code>root</code>. Для vCenter — <code>administrator@vsphere.local</code> или другой пользователь с правом снимка, выгрузки и создания машин.</li>
+<li>Самоподписанный сертификат принимается.</li>
+<li>На общей папке NAS пользователю <code>VmwareBackup</code> нужны чтение и запись. Места должно хватить на полную копию машины и архив рядом.</li>
+<li>Пакет работает внутри окна DSM. Отдельный порт в брандмауэре NAS открывать не нужно.</li>
+</ul>
+<script src="../nav.js"></script></body></html>

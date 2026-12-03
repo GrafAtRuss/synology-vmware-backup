@@ -1,0 +1,1185 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Synology VMware Backup & Restore</title>
+<style>
+:root { --blue:#0576e8; --blue-h:#0460c0; --bg:#f4f5f7; --line:#e5e7eb; --text:#2b2f33; --muted:#6b7280; }
+* { box-sizing:border-box; }
+html,body { margin:0; height:100%; font:13px/1.45 "Segoe UI", system-ui, Arial, sans-serif; color:var(--text); background:var(--bg); }
+.app { display:flex; height:100vh; }
+.side { width:248px; background:#fff; border-right:1px solid var(--line); display:flex; flex-direction:column; }
+.tb { display:flex; gap:6px; padding:10px; border-bottom:1px solid var(--line); }
+.tb button { width:32px; height:32px; border-radius:3px; border:1px solid #cfd4da; background:#fff; color:#333; cursor:pointer; font-size:16px; padding:0; }
+.tb button.primary { background:var(--blue); border-color:var(--blue); color:#fff; font-size:20px; font-weight:500; }
+.tasks { flex:1; overflow:auto; }
+.task { padding:10px 12px; border-bottom:1px solid #f2f3f5; cursor:pointer; display:flex; gap:10px; align-items:center; }
+.task.active, .task:hover { background:#e8f3fc; }
+.st { width:28px; height:28px; border-radius:50%; flex:none; display:flex; align-items:center; justify-content:center; font-size:14px; font-weight:700; box-sizing:border-box; }
+.st.never { background:#fff; border:2px solid #c5cad1; color:#9aa1a9; }
+.st.ok { background:#2eaa4b; color:#fff; }
+.st.bad { background:#e24b3b; color:#fff; }
+.st.run { background:#fff; border:3px solid #d6e8fb; border-top-color:#0576e8; color:transparent; animation:spin .8s linear infinite; }
+@keyframes spin { to { transform:rotate(360deg); } }
+.empty { color:var(--muted); text-align:center; padding:36px 16px; }
+.main { flex:1; display:flex; flex-direction:column; min-width:0; }
+.top { background:#fff; border-bottom:1px solid var(--line); padding:12px 16px; font-size:16px; font-weight:600; }
+.body { flex:1; overflow:auto; padding:16px; }
+.banner { background:#fff; border:1px solid var(--line); border-radius:4px; padding:16px; display:flex; gap:14px; align-items:flex-start; }
+.badge { width:42px; height:42px; border-radius:50%; background:#e7f1fb; display:flex; align-items:center; justify-content:center; font-size:18px; flex:none; }
+.grid { display:flex; gap:12px; margin-top:12px; }
+.card { background:#fff; border:1px solid var(--line); border-radius:4px; flex:1; min-width:0; }
+.card h3 { margin:0; padding:10px 14px; border-bottom:1px solid var(--line); font-size:13px; font-weight:600; }
+.card .pad { padding:12px 14px; }
+.kv { display:grid; grid-template-columns:140px 1fr; gap:6px 10px; }
+.btn { height:32px; border-radius:16px; border:none; background:var(--blue); color:#fff; padding:0 16px; cursor:pointer; font-size:13px; }
+.btn:hover { background:var(--blue-h); }
+.btn.sec { background:#f3f4f6; color:#333; border:1px solid #d5d8de; }
+.btn.sec:hover { background:#e9ebef; }
+.foot { border-top:1px solid var(--line); background:#fff; color:#8a9099; font-size:11px; text-align:center; padding:6px 10px; }
+.foot a { color:#0576e8; }
+pre.log { background:#1e1e1e; color:#d6d6d6; padding:10px; border-radius:4px; max-height:160px; overflow:auto; font-size:12px; margin:12px 0 0; }
+.prog { margin:12px 0 0; }
+.prog-top { display:flex; justify-content:space-between; align-items:baseline; gap:12px; font-size:12px; margin-bottom:6px; }
+.prog-top b { font-variant-numeric:tabular-nums; }
+.prog-track { height:10px; background:#e4e8ee; border-radius:5px; overflow:hidden; }
+.prog-bar { height:100%; width:0; background:#0576e8; border-radius:5px; transition:width .35s ease; }
+.prog-bar.err { background:#d53b3b; }
+.prog-bar.ok { background:#2f9e44; }
+.prog-bar.work { width:100%; background:repeating-linear-gradient(90deg,#0576e8 0 18px,#8ec4f6 18px 36px); background-size:72px 100%; animation:progslide 1.1s linear infinite; }
+@keyframes progslide { from { background-position:0 0; } to { background-position:72px 0; } }
+.mask { position:fixed; inset:0; background:rgba(0,0,0,.35); display:none; align-items:center; justify-content:center; z-index:20; }
+.mask.on { display:flex; }
+.wiz { width:760px; max-width:calc(100vw - 32px); background:#fff; border-radius:4px; box-shadow:0 12px 40px rgba(0,0,0,.28); overflow:hidden; display:flex; flex-direction:column; }
+.wiz.wide { width:940px; }
+.wiz-body { display:flex; flex:none; height:460px; overflow:hidden; }
+.rail { width:180px; flex:none; background:#f6f7f9; border-right:1px solid #e5e7eb; padding:8px 0; overflow:auto; }
+.rail button { display:block; width:100%; text-align:left; padding:9px 14px; color:#6b7280; font-size:12px; border:none; border-left:3px solid transparent; background:transparent; cursor:pointer; }
+.rail button.on { background:#e8f3fc; color:#0576e8; font-weight:700; border-left-color:#0576e8; }
+.wiz .wiz-body .inner { position:relative; flex:1; min-width:0; height:460px; max-height:460px; padding:0; overflow:hidden; display:block; }
+.wiz h2 { margin:0; background:var(--blue); color:#fff; font-size:15px; font-weight:600; padding:12px 16px; display:flex; justify-content:space-between; align-items:center; }
+.wiz h2 button { background:none; border:none; color:#fff; font-size:18px; cursor:pointer; }
+.step { display:none !important; }
+.step.on { display:block !important; }
+.wiz-body .step.on { position:absolute; inset:0; overflow:auto; padding:14px 18px 8px; }
+.wiz .actions { display:flex; justify-content:flex-end; gap:8px; padding:12px 16px; background:#f7f8fa; border-top:1px solid var(--line); }
+.wiz .actions .btn { min-width:88px; }
+label { display:block; margin:10px 0 4px; font-weight:600; }
+input, select, textarea { width:100%; max-width:460px; border:1px solid #cfd4da; border-radius:3px; padding:6px 8px; font-size:13px; font-family:inherit; }
+.tree { border:1px solid #d0d4da; background:#fff; }
+.tree-head { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:36px; padding:0 10px; background:#f5f6f8; border-bottom:1px solid #e3e5e8; }
+.tree-body { max-height:240px; overflow:auto; }
+.dbrow { display:flex; align-items:center; gap:8px; min-height:32px; margin:0; padding:4px 10px; border-bottom:1px solid #f3f4f6; font-weight:400; cursor:pointer; }
+.dbrow:hover { background:#e8f3fc; }
+.frow { display:flex; align-items:center; gap:8px; height:32px; margin:0; padding:0 10px; border-bottom:1px solid #f3f4f6; font-weight:400; cursor:pointer; }
+.frow:hover { background:#e8f3fc; }
+.open { margin-left:auto; width:28px; height:28px; line-height:26px; text-align:center; color:#0576e8; font-size:18px; }
+.naspath { font-weight:400; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.mkdir { display:flex; gap:8px; align-items:center; margin-top:8px; }
+.mkdir input { flex:1; width:auto; max-width:none; }
+.days { display:inline-flex; border:1px solid #c5cad1; border-radius:2px; overflow:hidden; margin-top:2px; }
+.day { width:52px; height:28px; border:none; border-right:1px solid #c5cad1; background:#fff; color:#414b55; cursor:pointer; font-size:12px; padding:0; border-radius:0; }
+.day:last-child { border-right:none; }
+.day.on { background:#0576e8; color:#fff; }
+.hb-label { margin:16px 0 6px; font-weight:600; color:#414b55; }
+.hb-check, .hb-radio { display:flex; align-items:center; gap:8px; margin:8px 0; font-weight:400; flex-wrap:wrap; }
+.hb-indent { margin:0 0 8px 24px; }
+.hb-note { margin:0 0 8px 24px; background:#f7f8fa; border:1px solid #e5e7eb; padding:8px 12px; color:#555; max-width:560px; }
+.hb-note ul { margin:6px 0 0; padding-left:18px; }
+.hb-time { display:flex; align-items:center; gap:6px; margin-top:4px; }
+.hb-time select, .hb-radio select { width:64px; max-width:64px; }
+.hb-num { width:72px; max-width:72px; display:inline-block; height:28px; text-align:right; }
+.tl { margin:14px 0 4px; max-width:560px; }
+.tl-bar { display:flex; height:16px; border:1px solid #d5d8de; border-radius:2px; overflow:hidden; }
+.tl-bar i { flex:1; display:block; }
+.tl-cap { display:flex; justify-content:space-between; color:#8a9099; font-size:11px; margin-top:4px; }
+.tl-legend { display:flex; gap:14px; margin-top:6px; color:#666; font-size:11px; }
+.tl-legend b { display:inline-block; width:12px; height:12px; margin-right:4px; vertical-align:-2px; }
+input[type=radio], input[type=checkbox] { width:16px; height:16px; max-width:16px; padding:0; margin:0; flex:none; }
+.dbcount { color:#6b7280; font-weight:400; margin-left:auto; }
+.err { color:#c0392b; white-space:pre-wrap; margin-top:8px; }
+.hint { color:var(--muted); margin-top:6px; }
+.side-foot { border-top:1px solid var(--line); padding:8px 10px; background:#fff; }
+.side-foot button { width:100%; height:30px; border:1px solid #d5d8de; background:#fff; border-radius:3px; color:#333; cursor:pointer; font-size:12px; }
+.wiz.sheet { width:880px; height:min(78vh, 680px); display:flex; flex-direction:column; }
+.wiz.sheet iframe { flex:1; border:0; width:100%; background:#fff; }
+.notice-text { margin:0; white-space:pre-wrap; }
+.vmname { min-width:0; }
+.vmpath { color:#8a9099; font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="tb">
+      <button class="primary" title="Создать" onclick="openWiz()">+</button>
+      <button title="Справка" onclick="openHelp()">?</button>
+      <button title="Лицензия" onclick="openLicense()">&#128273;</button>
+      <button title="Обновить" onclick="reloadAll()">&#8635;</button>
+      <button title="Проверить готовность" onclick="installGovc()">&#10003;</button>
+    </div>
+    <div class="tasks" id="taskList"><div class="empty">Нет задач.<br>Нажмите + чтобы создать.</div></div>
+    <div class="side-foot"><button type="button" onclick="openConnect()">Подключить папку</button></div>
+  </aside>
+  <section class="main">
+    <div class="top">Synology VMware Backup & Restore</div>
+    <div class="body" id="main">
+      <div class="banner"><div class="badge">&#128190;</div><div><b>Задач ещё нет</b><div class="hint">Создайте задание: vCenter или ESXi 6 и новее, одна виртуальная машина, папка на NAS.</div></div></div>
+    </div>
+    <div class="foot">Автор: Ермаков Алексей Сергеевич · ИП Ермаков А.С. · <a href="https://ип-ермаков.рф" target="_blank">ип-ермаков.рф</a> · info@ip-ermakov.ru · +7-991-866-1848 · <a href="#" onclick="openLicense(); return false;" id="licFoot">Лицензия</a></div>
+  </section>
+</div>
+
+<div class="mask" id="mask">
+  <div class="wiz wide">
+    <h2><span id="wizTitle">Мастер резервирования</span><button onclick="closeWiz()">×</button></h2>
+    <div class="wiz-body">
+      <div class="rail" id="wizRail"></div>
+      <div class="inner">
+      <div class="step on" id="s1">
+        <label>Имя задачи</label><input id="w_name" placeholder="Почтовый сервер">
+        <label>vCenter или ESXi</label><input id="w_host" placeholder="192.168.1.10">
+        <label>Порт</label><input id="w_port" value="443">
+        <label>Пользователь</label><input id="w_user" placeholder="root или administrator@vsphere.local">
+        <label>Пароль</label><input id="w_pass" type="password">
+        <div id="connMsg" class="hint">Дальше откроется список машин. Самоподписанный сертификат принимается. Нужен vCenter или ESXi версии 6.0 и новее.</div>
+      </div>
+      <div class="step" id="s2">
+        <div class="tree">
+          <div class="tree-head"><label style="margin:0">Виртуальная машина</label><span class="dbcount" id="vmCount"></span></div>
+          <div class="tree-body" id="vmList"></div>
+        </div>
+        <label class="hb-check"><input type="checkbox" id="w_quiesce"> Подготовить гостевую файловую систему (нужны VMware Tools)</label>
+        <div class="hint">Одно задание — одна машина. Копия полная: снимок без памяти, машина продолжает работать, на NAS остаётся архив .ova.gz.</div>
+      </div>
+      <div class="step" id="s3">
+        <label>Папка на NAS</label>
+        <div class="tree">
+          <div class="tree-head">
+            <span class="naspath" id="nasPath">Общие папки</span>
+            <button type="button" class="btn sec" onclick="pickNas()">Выбрать</button>
+          </div>
+          <div class="tree-body" id="nasList"></div>
+        </div>
+        <div class="hint">Выбрано: <b id="nasChosen">не выбрано</b>. Сюда попадут архивы .ova.gz и файл задания. Нажмите папку, чтобы открыть её. «Выбрать» берёт открытую папку.</div>
+        <div class="mkdir">
+          <input id="newFolder" placeholder="Имя новой папки">
+          <button type="button" class="btn sec" onclick="createFolder()">Создать папку</button>
+        </div>
+        <input type="hidden" id="w_nas" value="">
+      </div>
+      <div class="step" id="s4">
+        <label class="hb-check"><input type="checkbox" id="schedOn" checked onchange="toggleBlock('schedBox', this.checked)"> Включить расписание резервного копирования</label>
+        <div id="schedBox">
+          <div class="hb-label">Запускать в следующие дни</div>
+          <div class="days" id="days">
+            <button type="button" class="day on" data-d="0">Вс</button>
+            <button type="button" class="day on" data-d="1">Пн</button>
+            <button type="button" class="day on" data-d="2">Вт</button>
+            <button type="button" class="day on" data-d="3">Ср</button>
+            <button type="button" class="day on" data-d="4">Чт</button>
+            <button type="button" class="day on" data-d="5">Пт</button>
+            <button type="button" class="day on" data-d="6">Сб</button>
+          </div>
+          <div class="hb-label">Время первого запуска</div>
+          <div class="hb-time"><select id="w_hour"></select><span>:</span><select id="w_min"></select></div>
+          <div class="hb-label">Частота</div>
+          <label class="hb-radio"><input type="radio" name="rep" value="0" checked onchange="toggleRepeat()"> Один раз в выбранные дни</label>
+          <label class="hb-radio"><input type="radio" name="rep" value="n" onchange="toggleRepeat()"> Повторять каждые <select id="w_repeat"></select> ч.</label>
+          <div id="repRange">
+            <div class="hb-label">Время последнего запуска</div>
+            <div class="hb-time"><select id="w_until_h"></select><span>:</span><select id="w_until_m"></select></div>
+          </div>
+        </div>
+      </div>
+      <div class="step" id="s5">
+        <label class="hb-check"><input type="checkbox" id="rotOn" checked onchange="toggleBlock('rotBox', this.checked)"> Включить ротацию резервных копий</label>
+        <div id="rotBox">
+          <label class="hb-radio"><input type="radio" name="rot" value="count" checked onchange="markRot()"> С самых ранних версий</label>
+          <div class="hb-indent" id="rotCountBox">Сохранять последние <input class="hb-num" id="w_keep" value="7"> версий</div>
+          <label class="hb-radio"><input type="radio" name="rot" value="smart" onchange="markRot()"> Smart Recycle</label>
+          <div class="hb-note" id="rotSmartBox">
+            Почасовые версии за сутки, ежедневные за месяц и еженедельные старше месяца, не больше заданного числа.
+            <div style="margin-top:8px">Максимальное число версий <input class="hb-num" id="w_keep_smart" value="30"></div>
+          </div>
+          <div class="tl"><div class="tl-bar" id="tlBar"></div><div class="tl-cap"><span>Раньше</span><span>Сейчас</span></div><div class="tl-legend" id="tlLegend"></div></div>
+        </div>
+        <label class="hb-check" style="margin-top:16px"><input type="checkbox" id="runNowOn" checked onchange="syncCreateLabel()"> <span id="runNowLabel">Запустить резервное копирование сразу после создания</span></label>
+        <div id="saveMsg" class="hint"></div>
+      </div>
+      </div>
+    </div>
+    <div class="actions">
+      <button class="btn sec" onclick="wizPrev()">Назад</button>
+      <button class="btn" id="wizNext" onclick="wizNext()">Далее</button>
+    </div>
+  </div>
+</div>
+
+<div class="mask" id="cmask">
+  <div class="wiz">
+    <h2>Подключить папку с копиями<button type="button" onclick="closeConnect()">×</button></h2>
+    <div class="inner" style="padding:16px 18px; overflow:auto;">
+      <div class="hint" style="margin-top:0">Выберите папку, в которой уже лежат архивы .ova.gz. Файл задания хранится там же. Логины и пароли из него подставятся сами.</div>
+      <div class="tree" style="margin-top:10px">
+        <div class="tree-head"><span id="conPath">Общие папки</span><button type="button" class="btn sec" onclick="pickConnect()">Выбрать</button></div>
+        <div class="tree-body" id="conList"></div>
+      </div>
+      <div class="hint">Выбрано: <b id="conChosen">не выбрано</b></div>
+      <input type="hidden" id="conDir" value="">
+    </div>
+    <div class="actions">
+      <button class="btn sec" type="button" onclick="closeConnect()">Закрыть</button>
+      <button class="btn" type="button" onclick="connectFolder()">Подключить</button>
+    </div>
+  </div>
+</div>
+
+<div class="mask" id="rmask">
+  <div class="wiz wide">
+    <h2><span id="rTitle">Восстановление</span><button onclick="closeRestore()">×</button></h2>
+    <div class="inner" style="padding:0; overflow:hidden; position:relative; height:420px;">
+      <div class="step on" id="r1" style="position:absolute; inset:0; overflow:auto; padding:14px 18px;">
+        <div class="hint" id="rTaskHint" style="margin-top:0"></div>
+        <div class="tree">
+          <div class="tree-head"><span>Дата и время копии</span></div>
+          <div class="tree-body" id="rVerList"></div>
+        </div>
+      </div>
+      <div class="step" id="r2" style="position:absolute; inset:0; overflow:auto; padding:14px 18px;">
+        <div class="hint" style="margin-top:0">Значения из задания. Сервер можно сменить: другая машина ESXi или другой vCenter.</div>
+        <label>vCenter или ESXi</label><input id="r_host">
+        <label>Порт</label><input id="r_port" value="443">
+        <label>Пользователь</label><input id="r_user">
+        <label>Пароль</label><input id="r_pass" type="password" placeholder="из задания">
+        <div id="rConn" class="hint"></div>
+      </div>
+      <div class="step" id="r3" style="position:absolute; inset:0; overflow:auto; padding:14px 18px;">
+        <label>Имя новой виртуальной машины</label><input id="r_name">
+        <label>Хранилище</label><select id="r_ds"></select>
+        <label>Хост (для vCenter, можно не выбирать)</label><select id="r_esx"></select>
+        <label>Сеть (если имена сетей не совпадают)</label><select id="r_net"></select>
+        <label class="hb-check"><input type="checkbox" id="r_power"> Включить машину после восстановления</label>
+        <div class="hint">Текущая машина с тем же именем не перезаписывается. Если имя занято, восстановление остановится.</div>
+        <div id="rMsg" class="hint"></div>
+      </div>
+    </div>
+    <div class="actions">
+      <button class="btn sec" type="button" onclick="rPrev()">Назад</button>
+      <button class="btn" type="button" id="rNext" onclick="rNext()">Далее</button>
+    </div>
+  </div>
+</div>
+
+<div class="mask" id="imask">
+  <div class="wiz" style="width:520px">
+    <h2>Лицензия<button onclick="closeInfo()">×</button></h2>
+    <div class="inner" style="padding:16px 18px; overflow:auto;"><div class="kv" id="licInfo"></div><div id="infoMsg" class="hint"></div></div>
+    <div class="actions"><button class="btn sec" type="button" onclick="closeInfo()">Закрыть</button><button class="btn sec" type="button" onclick="showOnline()">Изменить</button></div>
+  </div>
+</div>
+<div class="mask" id="lmask">
+  <div class="wiz" style="width:520px">
+    <h2>Онлайн-активация<button onclick="closeLicense()">×</button></h2>
+    <div class="inner" style="padding:16px 18px; overflow:auto;">
+      <label>Лицензионный ключ</label><input id="lic_key" placeholder="APPL-...." autocomplete="off">
+      <div id="licMsg" class="hint"></div>
+      <div class="hint">Ключ должен быть выдан приложению vmwarebackup. Номер устройства подставится сам.</div>
+    </div>
+    <div class="actions">
+      <button class="btn sec" type="button" onclick="closeLicense()">Закрыть</button>
+      <button class="btn sec" type="button" onclick="openOffline()">Офлайн-активация</button>
+      <button class="btn" type="button" onclick="activateLicense()">Активировать</button>
+    </div>
+  </div>
+</div>
+<div class="mask" id="omask">
+  <div class="wiz" style="width:520px">
+    <h2>Офлайн-активация<button onclick="closeOffline()">×</button></h2>
+    <div class="inner" style="padding:16px 18px; overflow:auto;">
+      <label>Серийный номер DSM</label><input id="off_serial" readonly>
+      <label>Лицензионный ключ</label><input id="off_key" placeholder="APPL-...." autocomplete="off">
+      <div class="hint">На сайте ип-ермаков.рф откройте «Офлайн-активация», укажите ключ, серийный номер и приложение vmwarebackup. Вставьте полученный код сюда.</div>
+      <label>Секретный код</label><textarea id="lic_secret" rows="3" spellcheck="false" placeholder="APPL1...."></textarea>
+      <div id="offMsg" class="hint"></div>
+    </div>
+    <div class="actions">
+      <button class="btn sec" type="button" onclick="backToOnline()">Назад</button>
+      <button class="btn" type="button" onclick="activateOffline()">Активировать</button>
+    </div>
+  </div>
+</div>
+<div class="mask" id="nmask">
+  <div class="wiz" style="width:480px">
+    <h2>Сообщение<button type="button" onclick="closeNotice()">×</button></h2>
+    <div class="inner" style="padding:16px 18px;"><p class="notice-text" id="noticeText"></p></div>
+    <div class="actions"><button class="btn" type="button" onclick="closeNotice()">Закрыть</button></div>
+  </div>
+</div>
+<div class="mask" id="hmask">
+  <div class="wiz sheet">
+    <h2>Справка<button type="button" onclick="closeHelp()">×</button></h2>
+    <iframe id="helpFrame" title="Справка" src="about:blank"></iframe>
+  </div>
+</div>
+<script>
+const API = "/webman/3rdparty/VmwareBackup/api";
+let tasks = [];
+let selected = null;
+let step = 1;
+let editing = null;
+let live = { running: false, jobs: [] };
+let lic = { activated: false, limited: true, serial: "", message: "" };
+let vmRows = [];
+const WIZ = ["Сервер", "Машина", "Папка NAS", "Расписание", "Ротация"];
+
+function esc(s){
+  return String(s==null?"":s).replace(/[&<>"']/g, function(c){ return "&#" + c.charCodeAt(0) + ";"; });
+}
+function notice(text){
+  document.getElementById("noticeText").textContent = text || "";
+  document.getElementById("nmask").classList.add("on");
+}
+function closeNotice(){ document.getElementById("nmask").classList.remove("on"); }
+function openHelp(){
+  document.getElementById("helpFrame").src = "help/rus/viewer.html?_ts=" + Date.now();
+  document.getElementById("hmask").classList.add("on");
+}
+function closeHelp(){ document.getElementById("hmask").classList.remove("on"); }
+
+function synoToken(){
+  try { return (parent.SYNO && parent.SYNO.SDS && parent.SYNO.SDS.Session && parent.SYNO.SDS.Session.SynoToken) || ""; }
+  catch (e) { return ""; }
+}
+function unwrapApi(parsed){
+  var guard = 0;
+  while (parsed && parsed.success === true && parsed.data && guard < 3) {
+    parsed = parsed.data;
+    if (typeof parsed === "string") { try { parsed = JSON.parse(parsed); } catch (e) { break; } }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) break;
+    guard += 1;
+    if (!(parsed.success === true && parsed.data)) break;
+  }
+  if (parsed && parsed.success === false) {
+    var code = parsed.error && (parsed.error.code || parsed.error.errors || parsed.error);
+    if (code === 119 || code === 107 || code === 106) throw new Error("Сессия DSM устарела. Обновите страницу входа.");
+    throw new Error("Веб-API DSM отклонил запрос" + (code ? " (" + code + ")" : "") + ". Перезапустите пакет.");
+  }
+  return parsed;
+}
+async function postRelay(url, path, opt){
+  opt = opt || {};
+  const token = synoToken();
+  const method = String(opt.method || "GET").toUpperCase();
+  const params = new URLSearchParams();
+  params.set("relay_method", method);
+  params.set("relay_path", path);
+  if (opt.body) params.set("relay_body", typeof opt.body === "string" ? opt.body : JSON.stringify(opt.body));
+  if (token) params.set("SynoToken", token);
+  const headers = {"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"};
+  if (token) headers["X-SYNO-TOKEN"] = token;
+  const r = await fetch(url, {method: "POST", credentials: "same-origin", headers: headers, body: params.toString()});
+  const t = await r.text();
+  if (t.indexOf("#!/") === 0) throw new Error("cgi");
+  let parsed;
+  try { parsed = JSON.parse(t); }
+  catch (e) {
+    var brace = t.indexOf("{");
+    if (brace < 0) throw new Error("not-json");
+    parsed = JSON.parse(t.slice(brace));
+  }
+  const data = unwrapApi(parsed);
+  if (data && data.integrity === false) throw new Error(data.error || "Файлы пакета изменены");
+  if (!data || typeof data !== "object") throw new Error("not-json");
+  return data;
+}
+async function viaCgi(path, opt){ return postRelay("/webman/3rdparty/VmwareBackup/api.cgi", path, opt); }
+async function viaProxy(path, opt){
+  const r = await fetch(API + path, Object.assign({credentials: "same-origin"}, opt || {}));
+  const t = await r.text();
+  let parsed;
+  try { parsed = JSON.parse(t); }
+  catch (e) { throw new Error("proxy"); }
+  if (parsed && parsed.integrity === false) throw new Error(parsed.error || "Файлы пакета изменены");
+  if (!r.ok) throw new Error((parsed && parsed.error) || ("HTTP " + r.status));
+  return parsed;
+}
+async function viaWebapi(path, opt){
+  const params = new URLSearchParams();
+  params.set("api", "SYNO.VmwareBackup.Api");
+  params.set("method", "relay");
+  params.set("version", "1");
+  const token = synoToken();
+  if (token) params.set("SynoToken", token);
+  return postRelay("/webapi/entry.cgi?" + params.toString(), path, opt);
+}
+async function api(path, opt){
+  var last = "Служба не подключена к веб-серверу DSM";
+  var steps = [viaProxy, viaCgi, viaWebapi];
+  for (var i = 0; i < steps.length; i++) {
+    try { return await steps[i](path, opt); }
+    catch (e) {
+      var msg = (e && e.message) || "";
+      if (msg.indexOf("Файлы пакета") === 0 || msg.indexOf("Сессия DSM") === 0) throw e;
+      if (msg) last = msg;
+    }
+  }
+  throw new Error(last);
+}
+
+function taskWord(n){
+  const n10 = n % 10, n100 = n % 100;
+  if (n10 === 1 && n100 !== 11) return "задание";
+  if (n10 >= 2 && n10 <= 4 && (n100 < 12 || n100 > 14)) return "задания";
+  return "заданий";
+}
+function taskState(t){
+  const job = ((live && live.jobs) || []).find(function(j){ return String(j.task_id) === String(t.id); });
+  if (job && job.running) return "run";
+  if (t.last_status === "ok") return "ok";
+  if (t.last_status === "error") return "bad";
+  if (t.last_status === "run") return "run";
+  return "never";
+}
+function stateTitle(t){
+  const s = taskState(t);
+  if (s === "run") return "Выполняется";
+  if (s === "ok") return "Готово без ошибок" + (t.last_run ? ", " + t.last_run : "");
+  if (s === "bad") return "Готово с ошибками" + (t.last_run ? ", " + t.last_run : "");
+  return "Не выполнялось";
+}
+function stateMark(s){ if (s === "ok") return "✓"; if (s === "bad") return "!"; return ""; }
+function renderList(){
+  const el = document.getElementById("taskList");
+  if (!tasks.length){ el.innerHTML = '<div class="empty">Нет задач.<br>Нажмите + чтобы создать.</div>'; return; }
+  el.innerHTML = tasks.map(function(t){
+    const s = taskState(t);
+    return '<div class="task'+(t.id===selected?' active':'')+'" data-id="'+esc(t.id)+'"><span class="st '+s+'" title="'+esc(stateTitle(t))+'">'+stateMark(s)+'</span><div><b>'+esc(t.name||t.vm_name||t.host)+'</b><div class="hint">'+esc(stateTitle(t))+'</div></div></div>';
+  }).join("");
+  Array.prototype.forEach.call(el.querySelectorAll(".task"), function(node){
+    node.onclick = function(){ showTask(node.getAttribute("data-id")); };
+  });
+}
+function powerText(p){
+  if (p === "poweredOn") return "включена";
+  if (p === "poweredOff") return "выключена";
+  if (p === "suspended") return "сон";
+  return "";
+}
+function schedText(t){
+  if (t.sched_on === false) return "Выключено";
+  const names=["Вс","Пн","Вт","Ср","Чт","Пт","Сб"];
+  const days=(t.days||[0,1,2,3,4,5,6]).map(function(d){ return names[d]; }).join(" ");
+  const hh=String(t.hour==null?2:t.hour).padStart(2,"0"), mm=String(t.min==null?0:t.min).padStart(2,"0");
+  const freq = Number(t.repeat||0) ? ("каждые "+t.repeat+" ч.") : "один раз";
+  return days+", "+hh+":"+mm+", "+freq;
+}
+function rotText(t){
+  if (t.rot_on === false) return "Выключена";
+  if ((t.rot_mode||"") === "smart") return "Smart Recycle";
+  if (t.keep) return "последние "+t.keep+" версий";
+  return "—";
+}
+function showTask(id){
+  selected = id;
+  renderList();
+  const t = tasks.find(function(x){ return x.id===id; });
+  if (!t) return;
+  document.getElementById("main").innerHTML =
+    '<div class="banner"><div class="badge">&#128187;</div><div style="flex:1"><b>'+esc(t.name||"Задача")+'</b>'+
+    '<div class="hint">Полная копия машины в архиве .ova.gz. Ход выгрузки пишется в журнал: минуты и размер.</div>'+
+    '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">'+
+    '<button class="btn" id="runBtn">Резервировать сейчас</button><button class="btn sec" id="editBtn">Изменить</button>'+
+    '<button class="btn sec" id="restBtn">Восстановить</button><button class="btn sec" id="delBtn">Удалить</button></div>'+
+    '<div class="prog" id="prog" style="display:none"><div class="prog-top"><span id="progMsg">Ожидание</span><b id="progPct"></b></div><div class="prog-track"><div class="prog-bar" id="progBar"></div></div></div></div></div>'+
+    '<div class="grid"><div class="card"><h3>Источник</h3><div class="pad kv"><div>Сервер</div><div>'+esc(t.host)+':'+esc(t.port||443)+'</div><div>Машина</div><div>'+esc(t.vm_name||t.vm||"—")+'</div><div>Путь</div><div>'+esc(t.vm||"—")+'</div><div>Продукт</div><div>'+esc(t.product||"—")+'</div></div></div>'+
+    '<div class="card"><h3>Назначение</h3><div class="pad kv"><div>Папка NAS</div><div>'+esc(t.nas_dir)+'</div><div>Ротация</div><div>'+esc(rotText(t))+'</div><div>Расписание</div><div>'+esc(schedText(t))+'</div><div>Гость</div><div>'+(t.quiesce?"подготавливать":"без подготовки")+'</div></div></div></div>'+
+    '<pre class="log" id="log">Загрузка журнала…</pre>';
+  document.getElementById("runBtn").onclick = function(){ runNow(t.id); };
+  document.getElementById("editBtn").onclick = editTask;
+  document.getElementById("restBtn").onclick = openRestore;
+  document.getElementById("delBtn").onclick = deleteTask;
+  api("/api/logs?id="+encodeURIComponent(id)).then(function(d){ const n=document.getElementById("log"); if(n) n.textContent = d.logs || "(журнал этого задания пуст)"; }).catch(function(){});
+  refreshProgress();
+}
+function editTask(){
+  const t = tasks.find(function(x){ return x.id===selected; });
+  if (!t) { notice("Сначала выберите задачу"); return; }
+  openWiz(t);
+}
+async function reloadAll(){
+  try {
+    const d = await api("/api/tasks");
+    tasks = d.tasks || [];
+    try { lic = await api("/api/license"); } catch (e) {}
+    paintLicense();
+    renderList();
+    if (selected && tasks.some(function(t){ return t.id===selected; })) showTask(selected);
+    else if (tasks.length) {
+      selected = null;
+      document.getElementById("main").innerHTML = '<div class="banner"><div class="badge">&#128190;</div><div><b>Выберите задание</b><div class="hint">В списке слева '+tasks.length+' '+taskWord(tasks.length)+'.</div></div></div>';
+    } else {
+      selected = null;
+      document.getElementById("main").innerHTML = '<div class="banner"><div class="badge">&#128190;</div><div><b>Задач ещё нет</b><div class="hint">Создайте задание: vCenter или ESXi 6 и новее, одна виртуальная машина, папка на NAS.</div></div></div>';
+    }
+  } catch(e) {
+    document.getElementById("main").innerHTML = '<div class="banner"><div class="badge">!</div><div><b>Служба пакета не отвечает</b><div class="err">'+esc(e.message)+'</div><div class="hint">Откройте Центр пакетов и убедитесь, что пакет в состоянии «Выполняется», затем нажмите обновить.</div></div></div>';
+  }
+}
+function paintLicense(){
+  const foot = document.getElementById("licFoot");
+  if (foot) foot.textContent = lic.activated ? "Лицензия активна" : "Лицензия не активирована";
+}
+function putSerial(serial){
+  lic.serial = serial || lic.serial || "";
+  const box = document.getElementById("off_serial");
+  if (box) box.value = lic.serial;
+}
+function fmtTime(ts){
+  const n = Number(ts || 0);
+  if (!n) return "ещё не проверялась";
+  try { return new Date(n * 1000).toLocaleString(); } catch (e) { return ""; }
+}
+function showInfo(){
+  closeLicense(); closeOffline();
+  const rows = [["Состояние", lic.activated ? "Активирована" : "Не активирована"], ["Кому выдана", lic.issued_to || "—"], ["Срок", lic.expires_at || "бессрочно"], ["Последняя проверка", fmtTime(lic.checked_at)]];
+  document.getElementById("licInfo").innerHTML = rows.map(function(r){ return '<div>'+esc(r[0])+'</div><div>'+esc(r[1])+'</div>'; }).join("");
+  const msg = document.getElementById("infoMsg");
+  msg.className = lic.activated ? "hint" : "err";
+  msg.textContent = lic.message || "";
+  document.getElementById("imask").classList.add("on");
+}
+function closeInfo(){ document.getElementById("imask").classList.remove("on"); }
+function showOnline(){
+  closeInfo(); closeOffline();
+  document.getElementById("lic_key").value = lic.key || "";
+  const msg = document.getElementById("licMsg");
+  msg.className = "hint";
+  msg.textContent = lic.message || "";
+  document.getElementById("lmask").classList.add("on");
+}
+function askDsmSerial(){
+  return new Promise(function(resolve){
+    var finished = false;
+    function done(value){ if (finished) return; finished = true; resolve(String(value || "").trim()); }
+    setTimeout(function(){ done(""); }, 5000);
+    function pick(data){ if (!data) return ""; if (data.serial) return data.serial; if (data.data && data.data.serial) return data.data.serial; return ""; }
+    try { var session = parent.SYNO && parent.SYNO.SDS && parent.SYNO.SDS.Session; if (session && session.serial) { done(session.serial); return; } } catch (e) {}
+    fetch("/webapi/entry.cgi?api=SYNO.Core.System&version=1&method=info", {credentials:"same-origin"})
+      .then(function(r){ return r.json(); }).then(function(j){ done(pick(j)); }).catch(function(){ done(""); });
+  });
+}
+async function resolveSerial(){
+  var local = "";
+  try { local = await askDsmSerial(); } catch (e) {}
+  try { var st = await api("/api/license"); lic = st; paintLicense(); } catch (e) {}
+  putSerial(local || lic.serial || "");
+  return lic.serial;
+}
+function closeLicense(){ document.getElementById("lmask").classList.remove("on"); }
+function closeOffline(){ document.getElementById("omask").classList.remove("on"); }
+function openOffline(){
+  closeLicense(); closeInfo(); putSerial(lic.serial);
+  document.getElementById("off_key").value = lic.key || document.getElementById("lic_key").value || "";
+  const secret = document.getElementById("lic_secret");
+  if (secret && !secret.value) secret.value = lic.secret_code || "";
+  const msg = document.getElementById("offMsg");
+  msg.className = lic.serial ? "hint" : "err";
+  msg.textContent = lic.serial ? "" : "Серийный номер DSM не прочитан";
+  document.getElementById("omask").classList.add("on");
+}
+function backToOnline(){ closeOffline(); showOnline(); }
+async function openLicense(){
+  closeOffline(); closeInfo();
+  await resolveSerial();
+  if (lic.activated) showInfo(); else showOnline();
+}
+async function activateOffline(){
+  const msg = document.getElementById("offMsg");
+  msg.className = "hint"; msg.textContent = "Проверка кода…";
+  try {
+    lic = await api("/api/license", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({
+      secret: document.getElementById("lic_secret").value, key: document.getElementById("off_key").value, serial: document.getElementById("off_serial").value
+    })});
+    putSerial(lic.serial); paintLicense();
+    if (lic.activated) showInfo(); else { msg.className = "err"; msg.textContent = lic.message || ""; }
+  } catch(e) { msg.className = "err"; msg.textContent = e.message; }
+}
+async function activateLicense(){
+  const msg = document.getElementById("licMsg");
+  msg.className = "hint"; msg.textContent = "Проверка…";
+  try {
+    lic = await api("/api/license", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({
+      key: document.getElementById("lic_key").value, serial: lic.serial || ""
+    })});
+    putSerial(lic.serial); paintLicense();
+    if (lic.activated) showInfo(); else { msg.className = "err"; msg.textContent = lic.message || ""; }
+  } catch(e) { msg.className = "err"; msg.textContent = e.message; }
+}
+
+function fillSelect(el, from, to, pad){
+  if (!el || el.options.length) return;
+  for (let i=from;i<=to;i++) el.add(new Option(pad ? String(i).padStart(2,"0") : String(i), String(i)));
+}
+function fillTime(){
+  fillSelect(document.getElementById("w_hour"), 0, 23, true);
+  fillSelect(document.getElementById("w_min"), 0, 59, true);
+  fillSelect(document.getElementById("w_until_h"), 0, 23, true);
+  fillSelect(document.getElementById("w_until_m"), 0, 59, true);
+  fillSelect(document.getElementById("w_repeat"), 1, 12, false);
+}
+function toggleRepeat(){
+  const on = document.querySelector('input[name=rep]:checked').value === "n";
+  document.getElementById("repRange").style.display = on ? "block" : "none";
+}
+function toggleBlock(id, on){
+  const el = document.getElementById(id);
+  el.style.opacity = on ? "1" : ".45";
+  el.style.pointerEvents = on ? "auto" : "none";
+}
+function markRot(){
+  const smart = document.querySelector('input[name=rot]:checked').value === "smart";
+  document.getElementById("rotCountBox").style.display = smart ? "none" : "block";
+  document.getElementById("rotSmartBox").style.display = smart ? "block" : "none";
+  const bar = document.getElementById("tlBar");
+  const legend = document.getElementById("tlLegend");
+  if (smart) {
+    bar.innerHTML = '<i style="background:#8fd19e"></i>'.repeat(7) + '<i style="background:#f0c14d"></i>'.repeat(10) + '<i style="background:#0576e8"></i>'.repeat(8);
+    legend.innerHTML = '<span><b style="background:#8fd19e"></b>недели</span><span><b style="background:#f0c14d"></b>дни</span><span><b style="background:#0576e8"></b>часы</span>';
+  } else {
+    bar.innerHTML = '<i style="background:#e6e8eb"></i>'.repeat(14) + '<i style="background:#0576e8"></i>'.repeat(12);
+    legend.innerHTML = '<span><b style="background:#e6e8eb"></b>удаляются ранние</span><span><b style="background:#0576e8"></b>хранятся последние</span>';
+  }
+}
+document.querySelectorAll(".day").forEach(function(b){ b.onclick = function(){ b.classList.toggle("on"); }; });
+
+function openWiz(src){
+  if (!src && !lic.activated && tasks.length >= 1) {
+    notice("Без активации можно создать только одно задание.");
+    openLicense();
+    return;
+  }
+  editing = src ? src.id : null;
+  step = 1;
+  document.getElementById("w_name").value = src ? (src.name || "") : "";
+  document.getElementById("w_host").value = src ? (src.host || "") : "";
+  document.getElementById("w_port").value = src ? (src.port || "443") : "443";
+  document.getElementById("w_user").value = src ? (src.user || "") : "";
+  document.getElementById("w_pass").value = "";
+  document.getElementById("w_pass").placeholder = src ? "без изменений" : "";
+  document.getElementById("w_quiesce").checked = !!(src && src.quiesce);
+  document.getElementById("w_nas").value = src ? (src.nas_dir || "") : "";
+  document.getElementById("nasChosen").textContent = (src && src.nas_dir) ? src.nas_dir : "не выбрано";
+  fillTime();
+  document.getElementById("w_hour").value = String(src ? (src.hour == null ? 2 : src.hour) : 2);
+  document.getElementById("w_min").value = String(src ? (src.min == null ? 0 : src.min) : 0);
+  document.getElementById("w_until_h").value = String(src && src.until_hour != null ? src.until_hour : 23);
+  document.getElementById("w_until_m").value = String(src && src.until_min != null ? src.until_min : 0);
+  document.getElementById("w_repeat").value = String(src && Number(src.repeat) ? src.repeat : 1);
+  document.getElementById("w_keep").value = String(src ? (src.keep || 7) : 7);
+  document.getElementById("w_keep_smart").value = String(src ? (src.keep || 30) : 30);
+  document.getElementById("schedOn").checked = src ? src.sched_on !== false : true;
+  document.getElementById("rotOn").checked = src ? src.rot_on !== false : true;
+  document.querySelector('input[name=rep][value="'+(src && Number(src.repeat) ? "n" : "0")+'"]').checked = true;
+  document.querySelector('input[name=rot][value="'+(src && src.rot_mode === "smart" ? "smart" : "count")+'"]').checked = true;
+  const days = src && src.days ? src.days.map(Number) : [0,1,2,3,4,5,6];
+  document.querySelectorAll(".day").forEach(function(b){ b.classList.toggle("on", days.indexOf(Number(b.dataset.d)) >= 0); });
+  document.getElementById("runNowOn").checked = !src;
+  document.getElementById("runNowLabel").textContent = src ? "Запустить резервное копирование сразу после сохранения" : "Запустить резервное копирование сразу после создания";
+  toggleRepeat();
+  toggleBlock("schedBox", document.getElementById("schedOn").checked);
+  toggleBlock("rotBox", document.getElementById("rotOn").checked);
+  markRot();
+  vmRows = src && src.vm ? [{path: src.vm, name: src.vm_name || src.vm, power: "", guest: ""}] : [];
+  renderVms(vmRows, src && src.vm);
+  document.getElementById("connMsg").textContent = src ? "Пароль можно не менять. «Далее» обновит список машин." : "Дальше откроется список машин. Самоподписанный сертификат принимается.";
+  document.getElementById("connMsg").className = "hint";
+  document.getElementById("saveMsg").textContent = "";
+  showStep();
+  document.getElementById("mask").classList.add("on");
+  loadTree("nasList", "nasPath", src && src.nas_dir ? src.nas_dir : "/", "nas");
+}
+function closeWiz(){ document.getElementById("mask").classList.remove("on"); }
+function showStep(){
+  for (let i=1;i<=5;i++){
+    const el = document.getElementById("s"+i);
+    const on = i===step;
+    el.classList.toggle("on", on);
+  }
+  document.getElementById("wizTitle").textContent = "Шаг " + step + " из 5. " + WIZ[step-1];
+  document.getElementById("wizRail").innerHTML = WIZ.map(function(title, i){
+    return '<button type="button" class="'+(i+1===step?"on":"")+'" data-n="'+(i+1)+'">'+(i+1)+". "+title+"</button>";
+  }).join("");
+  Array.prototype.forEach.call(document.querySelectorAll("#wizRail button"), function(btn){
+    btn.onclick = function(){ goStep(Number(btn.getAttribute("data-n"))); };
+  });
+  document.getElementById("wizNext").textContent = step===5 ? (document.getElementById("runNowOn").checked ? (editing ? "Сохранить и запустить" : "Создать и запустить") : (editing ? "Сохранить" : "Создать")) : "Далее";
+}
+function goStep(n){ if (n >= 1 && n < step) { step = n; showStep(); } }
+function syncCreateLabel(){ if (step===5) showStep(); }
+function wizPrev(){ if(step>1){ step--; showStep(); } else closeWiz(); }
+function wizNext(){
+  if (step===1) { testConn(); return; }
+  if (step===2 && !pickedVm()) { notice("Выберите одну виртуальную машину."); return; }
+  if (step===3 && document.getElementById("w_nas").value.indexOf("/volume") !== 0) { notice("Выберите папку на NAS."); return; }
+  if (step<5) { step++; showStep(); return; }
+  saveTask();
+}
+function powerLabel(vm){
+  const bits = [];
+  const state = powerText(vm.power);
+  if (state) bits.push(state);
+  if (vm.guest) bits.push(vm.guest);
+  return bits.join(" · ");
+}
+function renderVms(vms, selectedPath){
+  vmRows = vms || [];
+  const el = document.getElementById("vmList");
+  el.textContent = "";
+  const label = document.getElementById("vmCount");
+  if (!vmRows.length) {
+    el.innerHTML = '<div class="hint" style="padding:12px">Машин не найдено.</div>';
+    if (label) label.textContent = "";
+    return;
+  }
+  vmRows.forEach(function(vm, index){
+    const row = document.createElement("label");
+    row.className = "dbrow";
+    const input = document.createElement("input");
+    input.type = "radio";
+    input.name = "vmone";
+    input.value = String(index);
+    if ((selectedPath && vm.path === selectedPath) || (!selectedPath && vmRows.length === 1)) input.checked = true;
+    input.onchange = updCount;
+    const text = document.createElement("span");
+    text.className = "vmname";
+    const title = document.createElement("div");
+    title.textContent = vm.name || vm.path;
+    const sub = document.createElement("div");
+    sub.className = "vmpath";
+    sub.textContent = (powerLabel(vm) ? powerLabel(vm) + " — " : "") + (vm.path || "");
+    text.appendChild(title);
+    text.appendChild(sub);
+    row.appendChild(input);
+    row.appendChild(text);
+    el.appendChild(row);
+  });
+  updCount();
+}
+function updCount(){
+  const all = document.querySelectorAll("input[name=vmone]");
+  const n = document.querySelectorAll("input[name=vmone]:checked").length;
+  const label = document.getElementById("vmCount");
+  if (label) label.textContent = all.length ? (n ? "выбрана 1" : "не выбрана") : "";
+}
+function pickedVm(){
+  const input = document.querySelector("input[name=vmone]:checked");
+  if (!input) return null;
+  return vmRows[Number(input.value)] || null;
+}
+async function testConn(){
+  const msg = document.getElementById("connMsg");
+  msg.className = "hint"; msg.textContent = "Подключение…";
+  try {
+    const d = await api("/api/list_vms", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({
+      task_id: editing || "",
+      host: document.getElementById("w_host").value.trim(),
+      port: document.getElementById("w_port").value.trim() || "443",
+      user: document.getElementById("w_user").value.trim(),
+      pass: document.getElementById("w_pass").value
+    })});
+    if (d.error) { msg.className = "err"; msg.textContent = d.error; return; }
+    const prev = pickedVm();
+    renderVms(d.vms || [], prev ? prev.path : (editing ? (tasks.find(function(t){ return t.id===editing; }) || {}).vm : ""));
+    const kind = d.kind === "vcenter" ? "vCenter" : "ESXi";
+    msg.className = "hint";
+    msg.textContent = (d.product || kind) + ". Машин: " + (d.vms || []).length;
+    window._product = d.product || "";
+    step = 2; showStep();
+  } catch(e) { msg.className = "err"; msg.textContent = e.message; }
+}
+async function loadTree(listId, pathId, path, mode){
+  const box = document.getElementById(listId);
+  box.textContent = "";
+  const wait = document.createElement("div");
+  wait.className = "hint";
+  wait.style.padding = "10px";
+  wait.textContent = "Загрузка…";
+  box.appendChild(wait);
+  function row(label, go){
+    const el = document.createElement("div");
+    el.className = "frow";
+    const name = document.createElement("span");
+    name.style.flex = "1";
+    name.textContent = label;
+    const mark = document.createElement("span");
+    mark.className = "open";
+    mark.textContent = "›";
+    el.appendChild(name);
+    el.appendChild(mark);
+    el.onclick = function(){ loadTree(listId, pathId, go, mode); };
+    return el;
+  }
+  try {
+    const d = await api("/api/browse?path="+encodeURIComponent(path||"/"));
+    document.getElementById(pathId).textContent = (!d.path || d.path==="/") ? "Общие папки" : d.path;
+    window["_tree_"+mode] = d.path || "/";
+    box.textContent = "";
+    if (d.path && d.path !== "/") box.appendChild(row("← Назад", d.parent || "/"));
+    (d.items||[]).forEach(function(it){ box.appendChild(row(it.name, it.path)); });
+    if (d.error) {
+      const err = document.createElement("div");
+      err.className = "err";
+      err.style.padding = "8px";
+      err.textContent = d.error;
+      box.appendChild(err);
+      if (mode === "nas") {
+        const bar = document.createElement("div");
+        bar.style.padding = "0 8px 8px";
+        const btn = document.createElement("button");
+        btn.className = "btn";
+        btn.type = "button";
+        btn.textContent = "Выдать доступ";
+        btn.onclick = function(ev){ ev.stopPropagation(); grantShare(); };
+        bar.appendChild(btn);
+        box.appendChild(bar);
+      }
+    }
+    if (!box.children.length) {
+      const empty = document.createElement("div");
+      empty.className = "hint";
+      empty.style.padding = "10px";
+      empty.textContent = "Папок нет. Эту папку можно выбрать.";
+      box.appendChild(empty);
+    }
+  } catch(e) {
+    box.textContent = "";
+    const err = document.createElement("div");
+    err.className = "err";
+    err.style.padding = "8px";
+    err.textContent = e.message;
+    box.appendChild(err);
+  }
+}
+function chooseTree(mode, path){
+  if (mode === "con") {
+    document.getElementById("conDir").value = path;
+    document.getElementById("conChosen").textContent = path;
+    return;
+  }
+  document.getElementById("w_nas").value = path;
+  document.getElementById("nasChosen").textContent = path;
+}
+function pickNas(){
+  const path = window._tree_nas || "";
+  if (path.indexOf("/volume") === 0) chooseTree("nas", path);
+}
+function pickConnect(){
+  const path = window._tree_con || "";
+  if (path.indexOf("/volume") === 0) chooseTree("con", path);
+}
+async function createFolder(){
+  const name = document.getElementById("newFolder").value.trim();
+  const parent = window._tree_nas || "";
+  if (!name) { notice("Введите имя папки."); return; }
+  if (parent.indexOf("/volume") !== 0) { notice("Сначала откройте общую папку."); return; }
+  try {
+    const d = await api("/api/mkdir", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({path: parent, name: name})});
+    if (!d.ok) { notice(d.msg || "Папка не создана."); return; }
+    document.getElementById("newFolder").value = "";
+    chooseTree("nas", d.path);
+    loadTree("nasList", "nasPath", parent, "nas");
+  } catch(e) { notice(e.message); }
+}
+async function grantShare(){
+  const path = document.getElementById("w_nas").value || window._tree_nas || "";
+  const m = String(path).match(/^\/volume\d+\/([^/]+)/);
+  if (!m) { notice("Сначала откройте общую папку."); return; }
+  const share = m[1];
+  const user = "VmwareBackup";
+  try {
+    const SYNO = window.parent && window.parent.SYNO;
+    if (!SYNO || !SYNO.API) throw new Error("окно вне DSM");
+    const listed = await new Promise(function(resolve, reject){
+      SYNO.API.Request({api:"SYNO.Core.Share.Permission", method:"list", version:1, params:{name:share, user_group_type:"system"},
+        callback: function(ok, data){ ok ? resolve(data||{}) : reject(new Error("DSM не выдал права")); }});
+    });
+    let items = listed.items || listed.permissions || [];
+    let found = false;
+    items = items.map(function(p){ if (p.name===user){ found=true; return Object.assign({}, p, {is_writable:true, is_readonly:false, is_deny:false}); } return p; });
+    if (!found) items.push({name:user, is_writable:true, is_readonly:false, is_deny:false, is_custom:false});
+    await new Promise(function(resolve, reject){
+      SYNO.API.Request({api:"SYNO.Core.Share.Permission", method:"set", version:1,
+        params:{name:share, user_group_type:"system", permissions: items},
+        callback: function(ok){ ok ? resolve() : reject(new Error("DSM не записал права")); }});
+    });
+    notice("Пользователю пакета выданы права на «"+share+"». Откройте папку ещё раз.");
+  } catch(e) {
+    notice("Не удалось выдать права автоматически.\n\nПанель управления → Общая папка → "+share+" → Разрешения → Системные внутренние пользователи → VmwareBackup → Чтение и запись.");
+  }
+}
+async function saveTask(){
+  const msg = document.getElementById("saveMsg");
+  const vm = pickedVm();
+  const nas = document.getElementById("w_nas").value;
+  if (!vm) { msg.className="err"; msg.textContent = "Выберите машину."; step=2; showStep(); return; }
+  if (nas.indexOf("/volume") !== 0) { msg.className="err"; msg.textContent = "Выберите папку для копий."; step=3; showStep(); return; }
+  if (!lic.activated && !editing && tasks.length>=1) { notice("Без активации можно создать только одно задание."); openLicense(); return; }
+  const smart = document.querySelector('input[name=rot]:checked').value === "smart";
+  const rep = document.querySelector('input[name=rep]:checked').value;
+  const prev = editing ? tasks.find(function(t){ return t.id===editing; }) : null;
+  const task = {
+    id: editing || String(Date.now()),
+    name: document.getElementById("w_name").value.trim() || vm.name || "VMware",
+    host: document.getElementById("w_host").value.trim(),
+    port: (document.getElementById("w_port").value || "443").trim(),
+    user: document.getElementById("w_user").value.trim(),
+    pass: document.getElementById("w_pass").value || (editing ? "********" : ""),
+    vm: vm.path,
+    vm_name: vm.name || vm.path.split("/").pop(),
+    product: window._product || (prev && prev.product) || "",
+    quiesce: document.getElementById("w_quiesce").checked,
+    nas_dir: nas,
+    sched_on: document.getElementById("schedOn").checked,
+    days: Array.from(document.querySelectorAll(".day.on")).map(function(b){ return Number(b.dataset.d); }),
+    hour: Number(document.getElementById("w_hour").value),
+    min: Number(document.getElementById("w_min").value),
+    repeat: rep==="0" ? 0 : Number(document.getElementById("w_repeat").value),
+    until_hour: Number(document.getElementById("w_until_h").value),
+    until_min: Number(document.getElementById("w_until_m").value),
+    rot_on: document.getElementById("rotOn").checked,
+    rot_mode: smart ? "smart" : "count",
+    keep: Number((smart ? document.getElementById("w_keep_smart").value : document.getElementById("w_keep").value) || 7),
+    last_status: prev && prev.last_status || "",
+    last_run: prev && prev.last_run || "",
+    last_message: prev && prev.last_message || ""
+  };
+  const startNow = document.getElementById("runNowOn").checked;
+  msg.className = "hint"; msg.textContent = "Сохранение…";
+  try {
+    const all = editing ? tasks.map(function(t){ return t.id===editing ? task : t; }) : tasks.concat([task]);
+    const d = await api("/api/tasks", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({tasks: all})});
+    if (d.ok === false) { msg.className="err"; msg.textContent = d.msg || "Лицензия не позволяет создать ещё одно задание"; openLicense(); return; }
+    closeWiz();
+    await reloadAll();
+    showTask(task.id);
+    if (startNow) await runNow(task.id, true);
+  } catch(e) { msg.className="err"; msg.textContent = e.message; }
+}
+async function deleteTask(){
+  if (!selected) { notice("Сначала выберите задачу"); return; }
+  const t = tasks.find(function(x){ return x.id===selected; });
+  if (!confirm("Удалить задачу «" + ((t && t.name) || "") + "»? Архивы .ova.gz на NAS останутся.")) return;
+  try {
+    await api("/api/tasks", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({tasks: tasks.filter(function(x){ return x.id !== selected; })})});
+    selected = null;
+    await reloadAll();
+  } catch(e) { notice(e.message); }
+}
+function openConnect(){
+  document.getElementById("conDir").value = "";
+  document.getElementById("conChosen").textContent = "не выбрано";
+  document.getElementById("cmask").classList.add("on");
+  loadTree("conList", "conPath", "/", "con");
+}
+function closeConnect(){ document.getElementById("cmask").classList.remove("on"); }
+async function connectFolder(){
+  const dir = document.getElementById("conDir").value || window._tree_con || "";
+  if (dir.indexOf("/volume") !== 0) { notice("Выберите папку на томе NAS."); return; }
+  try {
+    const d = await api("/api/import", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({dir: dir})});
+    if (!d.ok) { notice(d.msg || "Папка не подключена."); if ((d.msg||"").indexOf("активац")>=0) openLicense(); return; }
+    closeConnect();
+    await reloadAll();
+    if (d.id) showTask(d.id);
+    notice(d.msg || "Задание подключено.");
+  } catch(e) { notice(e.message); }
+}
+
+let rstep = 1;
+function closeRestore(){ document.getElementById("rmask").classList.remove("on"); }
+function showRStep(){
+  for (let i=1;i<=3;i++) document.getElementById("r"+i).classList.toggle("on", i===rstep);
+  const titles = ["Дата копии", "Сервер назначения", "Куда восстановить"];
+  document.getElementById("rTitle").textContent = "Восстановление — " + titles[rstep-1];
+  document.getElementById("rNext").textContent = rstep===3 ? "Восстановить" : "Далее";
+}
+function fmtSize(n){
+  if (n > 1073741824) return (n/1073741824).toFixed(1) + " ГБ";
+  if (n > 1048576) return (n/1048576).toFixed(1) + " МБ";
+  if (n > 1024) return Math.round(n/1024) + " КБ";
+  return n + " Б";
+}
+function fillOptions(id, rows, placeholder){
+  const el = document.getElementById(id);
+  el.innerHTML = "";
+  const empty = document.createElement("option");
+  empty.value = "";
+  empty.textContent = placeholder;
+  el.appendChild(empty);
+  (rows || []).forEach(function(row){
+    const opt = document.createElement("option");
+    opt.value = row.path && id === "r_esx" ? row.path : (row.name || "");
+    const extra = row.free ? (" — свободно " + fmtSize(row.free)) : "";
+    opt.textContent = (row.name || row.path) + extra;
+    el.appendChild(opt);
+  });
+  if ((rows || []).length === 1 && id === "r_ds") el.selectedIndex = 1;
+}
+async function openRestore(){
+  const t = tasks.find(function(x){ return x.id===selected; });
+  if (!t) { notice("Сначала выберите задачу"); return; }
+  rstep = 1;
+  document.getElementById("r_host").value = t.host || "";
+  document.getElementById("r_port").value = t.port || "443";
+  document.getElementById("r_user").value = t.user || "";
+  document.getElementById("r_pass").value = t.pass ? "********" : "";
+  document.getElementById("r_name").value = (t.vm_name || "vm") + "-restored";
+  document.getElementById("r_power").checked = false;
+  document.getElementById("rConn").textContent = "";
+  document.getElementById("rConn").className = "hint";
+  document.getElementById("rMsg").textContent = "";
+  document.getElementById("rTaskHint").textContent = "Задача «" + (t.name || "") + "», машина «" + (t.vm_name || t.vm || "") + "».";
+  const box = document.getElementById("rVerList");
+  box.innerHTML = '<div class="hint" style="padding:10px">Загрузка…</div>';
+  showRStep();
+  document.getElementById("rmask").classList.add("on");
+  try {
+    const d = await api("/api/versions?dir="+encodeURIComponent(t.nas_dir||"")+"&vm="+encodeURIComponent(t.vm_name||""));
+    const vers = d.versions || [];
+    box.textContent = "";
+    if (d.error) { box.innerHTML = '<div class="err" style="padding:8px">'+esc(d.error)+'</div>'; return; }
+    if (!vers.length) { box.innerHTML = '<div class="hint" style="padding:12px">Копий этой машины ещё нет.</div>'; return; }
+    vers.forEach(function(v, i){
+      const label = document.createElement("label");
+      label.className = "dbrow";
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.name = "rver";
+      input.value = v.path;
+      if (i === 0) input.checked = true;
+      const name = document.createElement("span");
+      name.textContent = v.label;
+      const size = document.createElement("span");
+      size.className = "dbcount";
+      size.textContent = fmtSize(v.size);
+      label.appendChild(input); label.appendChild(name); label.appendChild(size);
+      box.appendChild(label);
+    });
+  } catch(e) { box.innerHTML = '<div class="err" style="padding:8px">'+esc(e.message)+'</div>'; }
+}
+function rPrev(){ if (rstep>1){ rstep--; showRStep(); } else closeRestore(); }
+async function loadTarget(){
+  const msg = document.getElementById("rConn");
+  msg.className = "hint"; msg.textContent = "Подключение…";
+  try {
+    const d = await api("/api/list_target", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({
+      task_id: selected,
+      host: document.getElementById("r_host").value.trim(),
+      port: document.getElementById("r_port").value.trim() || "443",
+      user: document.getElementById("r_user").value.trim(),
+      pass: document.getElementById("r_pass").value
+    })});
+    if (d.error) { msg.className = "err"; msg.textContent = d.error; return false; }
+    fillOptions("r_ds", d.datastores || [], "выберите хранилище");
+    fillOptions("r_esx", d.hosts || [], "как решит сервер");
+    fillOptions("r_net", d.networks || [], "как в архиве");
+    msg.className = "hint";
+    msg.textContent = (d.product || "Сервер доступен") + ". Хранилищ: " + ((d.datastores||[]).length);
+    return true;
+  } catch(e) { msg.className = "err"; msg.textContent = e.message; return false; }
+}
+function rNext(){
+  if (rstep===1) {
+    if (!document.querySelector("input[name=rver]:checked")) { notice("Выберите дату копии"); return; }
+    rstep = 2; showRStep();
+    return;
+  }
+  if (rstep===2) {
+    loadTarget().then(function(ok){ if (ok) { rstep = 3; showRStep(); } });
+    return;
+  }
+  startRestore();
+}
+async function startRestore(){
+  const msg = document.getElementById("rMsg");
+  const picked = document.querySelector("input[name=rver]:checked");
+  if (!picked) { rstep = 1; showRStep(); notice("Выберите дату копии"); return; }
+  const name = document.getElementById("r_name").value.trim();
+  const ds = document.getElementById("r_ds").value;
+  if (!name) { msg.className="err"; msg.textContent="Укажите имя машины"; return; }
+  if (!ds) { msg.className="err"; msg.textContent="Выберите хранилище"; return; }
+  msg.className="hint"; msg.textContent="Запуск…";
+  try {
+    const d = await api("/api/restore", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({
+      task_id: selected,
+      ova: picked.value,
+      host: document.getElementById("r_host").value.trim(),
+      port: document.getElementById("r_port").value.trim() || "443",
+      user: document.getElementById("r_user").value.trim(),
+      pass: document.getElementById("r_pass").value,
+      vm_name: name,
+      datastore: ds,
+      esx_host: document.getElementById("r_esx").value,
+      network: document.getElementById("r_net").value,
+      power_on: document.getElementById("r_power").checked
+    })});
+    if (!d.ok) { msg.className="err"; msg.textContent = d.msg || "Ошибка"; return; }
+    closeRestore();
+    if (selected) showTask(selected);
+    refreshProgress();
+  } catch(e) { msg.className="err"; msg.textContent = e.message; }
+}
+async function refreshProgress(){
+  try {
+    const d = await api("/api/status");
+    const prev = live && live.jobs ? live.jobs : [];
+    live = d || live;
+    const jobs = (d && d.jobs) || [];
+    const finished = prev.some(function(j){ return j.running && !jobs.some(function(n){ return n.running && String(n.task_id)===String(j.task_id); }); });
+    if (finished) {
+      try { const all = await api("/api/tasks"); tasks = all.tasks || tasks; } catch(e) {}
+    }
+    renderList();
+    if (!selected) return;
+    const box = document.getElementById("prog");
+    if (!box) return;
+    const job = jobs.find(function(j){ return String(j.task_id) === String(selected); });
+    if (!job) { box.style.display = "none"; return; }
+    const fresh = (Date.now()/1000 - (job.updated || 0)) < 1200;
+    if (job.running || fresh) {
+      try {
+        const logs = await api("/api/logs?id="+encodeURIComponent(selected));
+        const n = document.getElementById("log");
+        if (n && logs.logs) { n.textContent = logs.logs; n.scrollTop = n.scrollHeight; }
+      } catch(e) {}
+    }
+    if (!job.running && !fresh) { box.style.display = "none"; return; }
+    box.style.display = "block";
+    const pct = Math.max(0, Math.min(100, Number(job.percent) || 0));
+    const moving = job.running && (job.phase==="snap" || job.phase==="export" || job.phase==="archive" || job.phase==="restore" || job.phase==="unpack");
+    const bar = document.getElementById("progBar");
+    bar.className = "prog-bar" + (job.phase==="error" ? " err" : (!job.running ? " ok" : (moving ? " work" : "")));
+    bar.style.width = moving ? "100%" : (pct+"%");
+    document.getElementById("progPct").textContent = moving ? "" : (pct+"%");
+    document.getElementById("progMsg").textContent = job.message || (job.running ? "Выполняется" : "Готово");
+  } catch(e) {}
+}
+setInterval(refreshProgress, 2000);
+async function runNow(id, silent){
+  try {
+    const d = await api("/api/backup", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({id:id})});
+    if (!silent) notice(d.msg || (d.ok === false ? "Не запущено" : "Запущено"));
+    setTimeout(refreshProgress, 400);
+  } catch(e) { notice(e.message); }
+}
+async function installGovc(){
+  try {
+    const d = await api("/api/install", {method:"POST"});
+    notice(d.msg || "Проверено");
+  } catch(e) { notice("Служба пакета недоступна.\n" + e.message); }
+}
+reloadAll();
+</script>
+</body>
+</html>

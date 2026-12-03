@@ -1,0 +1,13 @@
+{
+  "SYNO.VmwareBackup.Api": {
+    "path": "/webman/3rdparty/VmwareBackup/api.cgi",
+    "auth": {
+      "group": "admin"
+    },
+    "methods": {
+      "1": {
+        "methods": ["relay"]
+      }
+    }
+  }
+}
