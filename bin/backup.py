@@ -1586,6 +1586,69 @@ class Govc(object):
         }
 
 
+# Поле размера в ustar — 11 восьмеричных цифр, предел 8 ГБ минус 1 байт.
+# Более крупный диск пишется двоичным размером, магия остаётся ustar: так читает govc.
+_OVA_USTAR_LIMIT = 8 ** 11
+
+
+def _ova_tarinfo(tar, path, arcname):
+    info = tar.gettarinfo(path, arcname=arcname)
+    info.uid = 0
+    info.gid = 0
+    info.uname = "root"
+    info.gname = "root"
+    try:
+        info.mtime = int(info.mtime or 0)
+    except (TypeError, ValueError):
+        info.mtime = 0
+    if info.mtime < 0:
+        info.mtime = 0
+    return info
+
+
+def _ova_header(info, encoding, errors):
+    raw = info.tobuf(tarfile.GNU_FORMAT, encoding, errors)
+    if len(raw) != 512:
+        return raw
+    buf = bytearray(raw)
+    buf[257:265] = tarfile.POSIX_MAGIC
+    for index in range(148, 156):
+        buf[index] = 32
+    total = sum(buf)
+    chk = ("%06o\0" % total).encode("ascii")
+    buf[148:155] = chk
+    return bytes(buf)
+
+
+def _write_ova_member(tar, path, arcname):
+    info = _ova_tarinfo(tar, path, arcname)
+    if not info.isfile():
+        raise RuntimeError("В выгрузке «%s» не обычный файл" % arcname)
+    if info.size < _OVA_USTAR_LIMIT:
+        with open(path, "rb") as handle:
+            tar.addfile(info, handle)
+        return
+    log("«%s» — %s, от 8 ГБ. Размер в архиве OVA записан расширенным полем." % (arcname, human_bytes(info.size)))
+    header = _ova_header(info, tar.encoding, tar.errors)
+    tar.fileobj.write(header)
+    tar.offset += len(header)
+    remaining = info.size
+    with open(path, "rb") as handle:
+        while remaining > 0:
+            gate(_job_id)
+            chunk = handle.read(1024 * 1024 if remaining > 1024 * 1024 else remaining)
+            if not chunk:
+                break
+            tar.fileobj.write(chunk)
+            remaining -= len(chunk)
+    if remaining:
+        raise RuntimeError("Файл «%s» оборвался при чтении" % arcname)
+    extra = (tarfile.BLOCKSIZE - (info.size % tarfile.BLOCKSIZE)) % tarfile.BLOCKSIZE
+    if extra:
+        tar.fileobj.write(b"\0" * extra)
+    tar.offset += info.size + extra
+
+
 def archive_ova(folder, dest, on_progress=None):
     source = ovf_folder(folder)
     names = []
@@ -1609,7 +1672,7 @@ def archive_ova(folder, dest, on_progress=None):
                 with tarfile.open(fileobj=packed, mode="w|", format=tarfile.USTAR_FORMAT) as tar:
                     for name in ovf + rest + mf:
                         try:
-                            tar.add(os.path.join(source, name), arcname=name, recursive=False)
+                            _write_ova_member(tar, os.path.join(source, name), name)
                         except (ValueError, tarfile.TarError) as exc:
                             raise RuntimeError("Файл «%s» не помещается в архив OVA: %s" % (name, exc))
             prog.flush()
