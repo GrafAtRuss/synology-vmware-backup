@@ -2,7 +2,7 @@
     "Main.js": {
         "SYNO.SDS.VmwareBackup.Instance": {
             "type": "app",
-            "version": "1.0.6",
+            "version": "1.0.7",
             "title": "Synology VMware Backup & Restore",
             "desc": "Резервное копирование VMware",
             "icon": "images/icon_{0}.png",
